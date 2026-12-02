@@ -138,16 +138,16 @@ curl -H "Authorization: Bearer $API_TOKEN" \
 ## Platform and security
 
 Full container collection and host-mounted Linux metrics are implemented for
-Linux Docker Engine. If `HOST_ROOT` is absent, host data is explicitly labeled
-Linux containers are labeled `linux-container`; a native Linux process is
-labeled `native-linux`. Neither label claims to be the physical host when the
-process is inside a VM. With host mounts, the source is `linux-host-mounted`;
-virtualization is reported as `true` or `null` when it cannot be identified (a
-negative result is never guessed). Docker Desktop runs containers inside a
-Linux VM, so a Linux sidecar cannot reliably report the physical
-Windows/macOS host's CPU, memory, or disks. Its visible Linux VM is not
-re-labeled as the physical host. Native Windows/macOS container-stat collection
-is currently unsupported and reported as such.
+Linux Docker Engine. Without `HOST_ROOT`, Linux container metrics are labeled
+`linux-container`; a native Linux process is labeled `native-linux`. Neither
+label claims to represent the physical host when the process is inside a VM.
+With host mounts, the source is `linux-host-mounted`; virtualization is
+reported as `true` or `null` when it cannot be identified (a negative result
+is never guessed). Docker Desktop runs containers inside a Linux VM, so a Linux
+sidecar cannot reliably report the physical Windows/macOS host's CPU, memory,
+or disks. Its visible Linux VM is not re-labeled as the physical host. Native
+Windows/macOS container-stat collection is currently unsupported and reported
+as such.
 
 Host root, `/proc`, and `/sys` access should be limited to a trusted deployment.
 The host-root bind is read-only but exposes host files to the process. The
@@ -174,3 +174,135 @@ The multi-stage Dockerfile builds minimal `scratch` images for Linux AMD64 and
 ARM64. GitHub Actions runs tests and vet before publishing version tags and
 `latest` to GHCR. Compose host-root/socket mounts in the example are Linux
 specific and should not be copied blindly to Docker Desktop.
+
+## Türkçe
+
+Kapex Health Monitor, her Docker Compose projesi için ayrı çalışan bir
+**sidecar** servisidir. Yalnızca yapılandırılmış Compose container hedeflerini
+ve erişebildiği Linux ortamının kaynaklarını arka planda ölçer; sonuçları
+kimlik doğrulamalı REST API üzerinden sunar. Veritabanı, kalıcı ölçüm geçmişi
+ve dashboard içermez. Ana uygulama bu servise bağımlı olmamalıdır.
+
+### Linux'ta Compose ile çalıştırma
+
+Bu depodaki `docker-compose.yml`, `app` servisiyle aynı Compose ağına bağlı bir
+Health Monitor örneği içerir. Host portu yayınlamaz ve ana uygulamayı monitöre
+bağımlı yapmaz:
+
+```sh
+export API_TOKEN="$(openssl rand -hex 32)"
+export DOCKER_GID="$(stat -c '%g' /var/run/docker.sock)"
+docker compose up -d
+```
+
+Aynı Compose ağındaki servisler API'ye
+`http://kapex_health_monitor:8099` adresinden erişebilir. Token'ı kaynak
+kontrolüne eklemeyin. Başka bir projeye eklerken monitor servisini ve ağ
+yapılandırmasını kopyalayın; her örnek için ayrı `PROJECT_ID` ve token
+kullanın, yalnızca izlenecek servis etiketlerini veya container adlarını
+seçin. İmaj hem `ghcr.io/kapex25/kapex_health_monitor` hem de depo adıyla
+uyumlu `ghcr.io/kapex25/kapex_system_monitor` olarak yayımlanır. Fork
+kullanıyorsanız kendi GitHub owner adınızı kullanın.
+
+Örnek Compose yapılandırması host disklerini ve host `/proc`/`/sys` verilerini
+okuyabilmek için host kök dizinini salt okunur bağlar. Bu, geniş kapsamlı bir
+host dosya sistemi erişimidir; zararsız veya asgari bir mount değildir.
+Container/VM ölçümleri yeterliyse `HOST_ROOT` ayarını ve `/host` mount'unu
+kaldırın. Container keşfi ve metrikleri için Docker socket erişimi gerekir.
+Socket'i salt okunur bind etmek Docker API mutasyonlarını engellemez; socket'e
+erişim Docker daemon'ı üzerinden host-root seviyesinde yetki sağlayabilir.
+Yalnızca bu güven sınırını kabul ettiğiniz ortamlarda çalıştırın.
+`DOCKER_GID`, container'ın root olmayan kullanıcısının socket'e erişebilmesi
+için socket'in grup ID'siyle eşleşmelidir. İzin hataları boş metrik gibi
+gösterilmez; collector durumu hata olarak raporlanır.
+
+### Yapılandırma değişkenleri
+
+| Değişken | Varsayılan | Açıklama |
+| --- | --- | --- |
+| `PORT` | `8099` | Container içindeki HTTP portu; 1-65535 aralığında olmalı. |
+| `PROJECT_ID` | `default` | Bu Health Monitor örneğinin kimliği. |
+| `API_TOKEN` | zorunlu | `Bearer` veya `X-API-Token` ile gönderilen token. Loglamayın veya commit etmeyin. |
+| `ALLOW_INSECURE` | `false` | Tokensız çalıştırmak için açıkça `true` yapılmalı; yalnızca geliştirme için. |
+| `SAMPLE_INTERVAL` | `2s` | Arka plan ölçüm aralığı; `1s` ile `1m` arasında. |
+| `TARGET_CONTAINERS` | yok | Virgülle ayrılmış container adı veya ID/prefix listesi. |
+| `TARGET_PROJECT` | yok | `com.docker.compose.project` etiketiyle hedef Compose projesi. |
+| `TARGET_SERVICES` | yok | İsteğe bağlı servis etiketleri; `TARGET_PROJECT` gerektirir. |
+| `DOCKER_SOCKET` | `/var/run/docker.sock` | Linux Docker Engine Unix socket yolu. |
+| `HOST_ROOT` | yok | Monitor içine bağlanan salt okunur host kökü; ör. `/host`. |
+| `DOCKER_GID` | Compose örneğinde zorunlu | Docker socket'in grubuyla eşleşen ek grup ID'si. |
+
+Container seçimi açıkça yapılandırılmalıdır: `TARGET_CONTAINERS` veya
+`TARGET_PROJECT` değerlerinden en az biri zorunludur. İkisi de ayarlanırsa
+hedeflerin birleşimi izlenir. `WATCH_PIDS`, container keşfi amacıyla
+kullanılmaz.
+
+### API
+
+`/ping` dışındaki tüm endpoint'ler `Authorization: Bearer <API_TOKEN>` veya
+`X-API-Token: <API_TOKEN>` ister. CORS varsayılan olarak kapalıdır. Hatalar
+`{"error":{"code":"...","message":"..."}}` biçimindedir. Ölçümlerde UTC
+zaman damgası bulunur; byte alanları byte cinsindendir. Kullanılamayan
+yüzdeler ve limitler `null` olur. İlk örnekleme tamamlanmadıysa `ready: false`
+döner; collector hataları durum ve açıklamayla belirtilir.
+
+| Metot | Yol | Açıklama |
+| --- | --- | --- |
+| GET | `/ping` | Kimlik doğrulamasız canlılık kontrolü. |
+| GET | `/health` | Hazırlık ve collector durumları. |
+| GET | `/api/v1/host` | Host bilgileri ve tüm host metrikleri. |
+| GET | `/api/v1/host/cpu` | CPU kullanımı ve mantıksal çekirdek sayısı. |
+| GET | `/api/v1/host/memory` | Byte cinsinden host belleği ve kullanım yüzdesi. |
+| GET | `/api/v1/host/disks` | Keşfedilen dosya sistemleri ve byte değerleri. |
+| GET | `/api/v1/host/network` | Ağ arayüzlerinin RX/TX byte sayaçları. |
+| GET | `/api/v1/projects` | Bu örnek için seçilmiş container hedefleri. |
+| GET | `/api/v1/projects/{id}` | Adı veya tam ID'si ile container hedefi. |
+| GET | `/api/v1/projects/{id}/metrics` | Seçilen container'ın metrikleri. |
+| GET | `/api/v1/metrics` | Host ve container ölçümlerinin birleşik anlık görüntüsü. |
+
+Birleşik yanıt örneği için yukarıdaki JSON örneğine bakın; alan adları ve
+birimler dilden bağımsızdır.
+
+### Platform ve güvenlik
+
+Linux Docker Engine için container ölçümleri ve host mount'ları üzerinden
+Linux host ölçümleri desteklenir. `HOST_ROOT` olmadan çalışan Linux container
+kaynağı `linux-container` olarak belirtilir; native Linux süreci
+`native-linux` olarak belirtilir. Bu kaynak adları, süreç sanal makinedeyse
+verinin fiziksel host'a ait olduğunu iddia etmez. Host mount'ları kullanıldığında
+kaynak `linux-host-mounted` olur; sanallaştırma saptanırsa `true`, emin
+olunamazsa `null` raporlanır.
+
+Docker Desktop container'ları Linux VM içinde çalıştırır. Bu nedenle Linux
+sidecar, fiziksel Windows/macOS host'un CPU, bellek ve disklerini güvenilir
+biçimde ölçemez; gördüğü Linux VM verisini fiziksel host diye etiketlemez.
+Native Windows/macOS üzerinde Docker socket üzerinden container metrikleri
+şu anda desteklenmez ve `unsupported` olarak raporlanır.
+
+Host kök dizini, `/proc` ve `/sys` erişimini yalnızca güvenilir dağıtımlarda
+kullanın. Salt okunur host-root mount'u bile host dosyalarını sürece görünür
+kılar. Docker socket daha da hassastır; güvenilmeyen iş yüklerine açmayın.
+İmaj `65532` UID/GID ile çalışır. Socket erişimi için `DOCKER_GID` değerini
+ayarlayın; izin yoksa API ve canlılık kontrolü ayakta kalır, collector hatası
+raporlanır.
+
+### Geliştirme ve yayın
+
+Go 1.26 veya üzeri gerekir. Bağımlılıklar `go.mod` ve `go.sum` içinde
+sabitlenmiştir:
+
+```sh
+go test ./...
+go vet ./...
+go run .
+```
+
+Yerel çalıştırmada `API_TOKEN`, `TARGET_CONTAINERS` (veya `TARGET_PROJECT`)
+ve `DOCKER_SOCKET` ayarlayın. Docker socket yoksa servis çalışmaya devam eder
+ve container collector'ının kullanılamadığını bildirir.
+
+Multi-stage Dockerfile, Linux AMD64 ve ARM64 için küçük `scratch` imajları
+üretir. GitHub Actions, GHCR'ye `latest` veya sürüm etiketlerini yayımlamadan
+önce testleri ve `go vet` kontrolünü çalıştırır. Compose örneğindeki host kökü
+ve socket mount'ları Linux'a özeldir; Docker Desktop'a olduğu gibi
+kopyalanmamalıdır.
