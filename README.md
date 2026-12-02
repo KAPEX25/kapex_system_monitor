@@ -195,6 +195,57 @@ export DOCKER_GID="$(stat -c '%g' /var/run/docker.sock)"
 docker compose up -d
 ```
 
+Var olan bir Compose projesine eklemek için aşağıdaki servisi aynı Compose
+dosyasına koyun ve uygulama servislerinizi de `app-network` ağına bağlayın.
+`TARGET_PROJECT`, Compose proje adı etiketiyle; `TARGET_SERVICES` ise izlenecek
+servis adlarıyla eşleşmelidir:
+
+```yaml
+services:
+  app:
+    image: your-app:latest
+    networks:
+      - app-network
+
+  kapex_health_monitor:
+    image: ghcr.io/kapex25/kapex_health_monitor:latest
+    restart: unless-stopped
+    environment:
+      PORT: "8099"
+      PROJECT_ID: ${COMPOSE_PROJECT_NAME:-my-app}
+      API_TOKEN: ${API_TOKEN:?Set API_TOKEN}
+      SAMPLE_INTERVAL: ${SAMPLE_INTERVAL:-2s}
+      TARGET_PROJECT: ${COMPOSE_PROJECT_NAME:?Set the Compose project name}
+      TARGET_SERVICES: app,db
+      HOST_ROOT: /host
+    group_add:
+      - ${DOCKER_GID:?Set DOCKER_GID}
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      # Optional, broad read-only host access for host metrics.
+      - type: bind
+        source: /
+        target: /host
+        read_only: true
+        bind:
+          propagation: rslave
+    networks:
+      - app-network
+
+networks:
+  app-network:
+    driver: bridge
+```
+
+`TARGET_SERVICES` değerini kendi Compose servis adlarınızla değiştirin.
+Host metriklerine ihtiyaç yoksa `HOST_ROOT` ortam değişkenini ve `/host`
+mount'unu kaldırın. API'yi aynı ağa bağlı servislerden şöyle çağırabilirsiniz:
+
+```sh
+curl -H "Authorization: Bearer <API_TOKEN>" \
+  http://kapex_health_monitor:8099/api/v1/metrics
+```
+
 Aynı Compose ağındaki servisler API'ye
 `http://kapex_health_monitor:8099` adresinden erişebilir. Token'ı kaynak
 kontrolüne eklemeyin. Başka bir projeye eklerken monitor servisini ve ağ
