@@ -1,18 +1,39 @@
-# Kullanım: bu servisi kendi docker-compose.yml dosyanıza ekleyin, sonra `docker compose up -d`
-# <github-kullanici-adi> yerine GitHub kullanıcı adınızı (küçük harf) yazın.
+# Linux Docker Compose example. No host port is published; the API is internal.
+name: ${PROJECT_ID:-kapex-demo}
+
 services:
-  kapex_health_monitor:
-    image: ghcr.io/<github-kullanici-adi>/kapex_health_monitor:latest
-    container_name: kapex_health_monitor
+  app:
+    image: nginx:alpine
     restart: unless-stopped
-    ports:
-      - "8099:8099"
+    networks:
+      - monitoring
+
+  kapex_health_monitor:
+    image: ghcr.io/kapex25/kapex_system_monitor:latest
+    restart: unless-stopped
+    environment:
+      PORT: "8099"
+      PROJECT_ID: ${PROJECT_ID:-kapex-demo}
+      API_TOKEN: ${API_TOKEN:?Set API_TOKEN in the environment or .env file}
+      SAMPLE_INTERVAL: ${SAMPLE_INTERVAL:-2s}
+      TARGET_PROJECT: ${PROJECT_ID:-kapex-demo}
+      TARGET_SERVICES: app
+      DOCKER_SOCKET: /var/run/docker.sock
+      HOST_ROOT: /host
+    group_add:
+      - ${DOCKER_GID:?Set DOCKER_GID to the Docker socket group ID}
     volumes:
-      # Linux: host'un CPU/RAM/disk bilgisini okumak için (salt-okunur).
-      # rslave, host'a bağlı diğer diskleri de görmesini sağlar.
+      - /var/run/docker.sock:/var/run/docker.sock
+      # Required for host disk and host /proc,/sys metrics. This is broad
+      # read access even though it is mounted read-only.
       - type: bind
         source: /
         target: /host
         read_only: true
         bind:
           propagation: rslave
+    networks:
+      - monitoring
+
+networks:
+  monitoring:
