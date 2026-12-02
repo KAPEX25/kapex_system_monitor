@@ -1,0 +1,18 @@
+# Kullanım: bu servisi kendi docker-compose.yml dosyanıza ekleyin, sonra `docker compose up -d`
+# <github-kullanici-adi> yerine GitHub kullanıcı adınızı (küçük harf) yazın.
+services:
+  kapex_health_monitor:
+    image: ghcr.io/<github-kullanici-adi>/kapex_health_monitor:latest
+    container_name: kapex_health_monitor
+    restart: unless-stopped
+    ports:
+      - "8099:8099"
+    volumes:
+      # Linux: host'un CPU/RAM/disk bilgisini okumak için (salt-okunur).
+      # rslave, host'a bağlı diğer diskleri de görmesini sağlar.
+      - type: bind
+        source: /
+        target: /host
+        read_only: true
+        bind:
+          propagation: rslave
